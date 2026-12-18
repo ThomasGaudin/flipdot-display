@@ -6,8 +6,8 @@
 // - ticked: the screen shows the display, live. What you drop or choose is sent to it,
 //   and the options change it. Ticking it sends your files and the options you were
 //   trying. If somebody else ticks it, you lose control.
-// You can drop several files: the first one plays and all are sent to the display
-// computer, with or without control. It keeps them for you (for this browser), also
+// You can drop several files (videos and sketches): the first one plays and all are
+// sent to the display computer, with or without control. It keeps them for you (for this browser), also
 // after a restart: they are listed under "your files", in the order you choose, and
 // playing one of them is instant. Nobody else sees or plays them. ◁ ▷ play the one
 // before or after.
@@ -270,11 +270,16 @@ async function sendFiles() {
     renderPlaylist()
     try {
       progress(0)
-      const { id } = await uploadFile(entry.file, { onProgress: progress, signal: entry.cancel.signal })
-      entry.uploadId = id
-      // Removed while it was being sent.
-      if (entry.removed) void api('/api/uploads/remove', { body: { id } }).catch(() => {})
-      else showMessage(`${entry.label} is ready`)
+      const same = await sentAlready(entry)
+      const id = same ? same.id : (await uploadFile(entry.file, { onProgress: progress, signal: entry.cancel.signal })).id
+      if (entry.removed) {
+        // Removed while it was being sent.
+        if (!same) void api('/api/uploads/remove', { body: { id } }).catch(() => {})
+      } else {
+        entry.uploadId = id
+        entry.listed = Boolean(same)
+        showMessage(`${entry.label} is ready`)
+      }
       linkUploads()
     } catch (error) {
       if (wanted === entry) wanted = undefined
@@ -290,6 +295,24 @@ async function sendFiles() {
     if (controlling && entry === wanted && entry.uploadId) void playOnDisplay(entry)
   }
   uploading = false
+}
+
+// A sketch you already sent, with exactly the same code: it is not sent or listed
+// twice. (Videos are recognised by name and size in linkUploads; a sketch can be
+// edited without changing its size, so its code is compared. Sketches are small.)
+async function sentAlready(entry) {
+  if (entry.type !== 'sketch') return
+  const taken = new Set(files.map((item) => item.uploadId).filter(Boolean))
+  const candidates = uploads.filter((item) => !taken.has(item.id) && item.type === 'sketch'
+    && item.label === entry.label && item.bytes === entry.file.size)
+  if (!candidates.length) return
+  const code = await entry.file.text()
+  for (const item of candidates) {
+    try {
+      const response = await fetch(item.url, { cache: 'no-store' })
+      if (response.ok && (await response.text()) === code) return item
+    } catch { /* Sent again instead. */ }
+  }
 }
 
 // Matches the files of this page with those the display computer has, so a file is

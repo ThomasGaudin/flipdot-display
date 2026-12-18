@@ -125,3 +125,23 @@ test('removing the file on the display plays your next one; the last one goes ba
   assert.equal(scheduler.current.idle, true)
   assert.deepEqual(names(ALICE), [])
 })
+
+test('sketches are kept, ordered, played and removed like videos', async (t) => {
+  const { request, names, uploads, scheduler } = setup(t)
+  const sketch = (name, code) => request('POST', `/api/upload?filename=${name}`, { user: ALICE, file: code })
+  const clip = (await request('POST', '/api/upload?filename=clip.mp4', { user: ALICE, file: 'clip' })).body.id
+  const dots = (await sketch('dots.js', 'function draw() { background(0) }')).body.id
+  assert.equal((await sketch('broken.js', 'function draw( {')).status, 400, 'a sketch with an error is not kept')
+  assert.deepEqual(names(ALICE), ['clip.mp4', 'dots.js'])
+  assert.deepEqual(uploads.listFor(ALICE).map((item) => item.type), ['video', 'sketch'])
+  assert.deepEqual(names(BOB), [])
+  assert.equal((await request('GET', uploads.get(dots).url, { user: BOB })).status, 404, 'nobody else can load it')
+
+  await request('POST', '/api/uploads/order', { user: ALICE, body: { ids: [dots, clip] } })
+  assert.deepEqual(names(ALICE), ['dots.js', 'clip.mp4'])
+  await request('POST', '/api/play', { user: ALICE, body: { uploadId: dots }, control: true })
+  assert.equal(scheduler.current.kind, 'sketch')
+  await request('POST', '/api/uploads/remove', { user: ALICE, body: { id: dots }, control: true })
+  assert.equal(scheduler.current.uploadId, clip, 'the next one plays, a video after a sketch')
+  assert.deepEqual(names(ALICE), ['clip.mp4'])
+})

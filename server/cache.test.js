@@ -201,3 +201,15 @@ test('removing a file: gone from the disk and from the list; the next one follow
   assert.deepEqual(ids(open().all), ['e'])
   assert.deepEqual(fs.readdirSync(kept).sort(), [`${'e'.padStart(16, '0')}.mp4`, 'index.json'])
 })
+
+test('sketches stay after a restart too', (t) => {
+  const { kept, open } = setupUploads(t)
+  const id = '5'.padStart(16, '0')
+  const file = path.join(kept, `${id}.js`)
+  open().add({ id, kind: 'sketch', label: 'dots.js', file, user: 'u1', owner: '10.0.0.1', bytes: 18 })
+  fs.writeFileSync(file, 'function draw() {}')
+  const again = open()
+  assert.deepEqual(again.listFor('u1').map(({ type, label, url }) => ({ type, label, url })),
+    [{ type: 'sketch', label: 'dots.js', url: `/media/upload/${id}.js` }])
+  assert.ok(Number.isNaN(again.get(id).duration), 'a sketch has no length')
+})
