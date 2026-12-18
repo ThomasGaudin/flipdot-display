@@ -7,10 +7,10 @@
 //   and the options change it. Ticking it sends your files and the options you were
 //   trying. If somebody else ticks it, you lose control.
 // You can drop several files (videos and sketches): the first one plays and all are
-// sent to the display computer, with or without control. It keeps them for you (for this browser), also
-// after a restart: they are listed under "your files", in the order you choose, and
-// playing one of them is instant. Nobody else sees or plays them. ◁ ▷ play the one
-// before or after.
+// sent to the display computer, with or without control. It keeps them for you (for
+// this browser), also after a restart, and playing one of them is instant. Nobody else
+// sees or plays them. They are listed with the sketches and videos of the project, in
+// the order you choose. ◁ ▷ play the one before or after.
 import './style.css'
 import { DOT_COLUMNS, DOT_ROWS, DISPLAY_OFFLINE, DISPLAY_LAYOUTS, DISPLAY_LAYOUT, setDotGrid } from '../engine/display-config.js'
 import { sources as initialLibrary } from '../engine/source-catalog.js'
@@ -24,11 +24,11 @@ import { createServerLink } from './server-link.js'
 import { installDrop, isPlayable } from './drop.js'
 import { api, setClientId, uploadFile } from './api.js'
 import { ensureUser } from './user.js'
+import { createMyList } from './my-list.js'
 
 const $ = (id) => document.getElementById(id)
 const signal = new AbortController().signal
 const on = (target, event, callback) => (typeof target === 'string' ? $(target) : target).addEventListener(event, callback, { signal })
-const CHOOSE_FILE = '__file'
 // Before anything is asked from the display computer: whose files are whose.
 ensureUser()
 // Sketches play on a canvas of this many pixels per dot, like on the display.
@@ -40,10 +40,13 @@ let library = initialLibrary
 // Files dropped or chosen on this page. `uploadId` is set once the display computer
 // has the file.
 const files = []
+let lastFileId = 0
 // Every file you sent, as listed by the display computer (in your order), and those
 // that are not in `files` (the page was reloaded, or another tab sent them).
 let uploads = []
 let sentBefore = []
+// The order of your list, and what you removed from it.
+const myList = createMyList({ signal, onChange: () => renderPlaylist() })
 let selected // The entry chosen last: a library item, or one of `files` or `sentBefore`.
 let link
 // Granted by the display server (the checkbox is ticked before the answer comes).
@@ -139,6 +142,7 @@ function closeLocal() {
     if (request === local.version) localStage.replaceChildren()
   }).catch((error) => console.error(error))
   renderPlayPause()
+  renderPlaylist()
 }
 
 function openLocal(entry, { mirror = false, key = null } = {}) {
@@ -204,6 +208,8 @@ requestAnimationFrame(localLoop)
 // the last one.
 let wanted
 let asking = false
+// Asked from the display, until it plays: its dot turns at once.
+let pending
 const uploadQueue = []
 let uploading = false
 
@@ -213,6 +219,8 @@ async function playOnDisplay(entry) {
     enqueue(entry, { first: true })
     return
   }
+  pending = entry
+  renderPlaylist()
   if (asking) return
   asking = true
   try {
@@ -224,6 +232,7 @@ async function playOnDisplay(entry) {
         await api('/api/play', { body: uploadId ? { uploadId } : { libraryId: id } })
         if (wanted === asked) showMessage(`${asked.label} is on the display`)
       } catch (error) {
+        if (pending === asked) pending = undefined
         // The display computer no longer has this file: send it again.
         if (error.status === 404 && asked.file && asked.uploadId === uploadId) {
           asked.uploadId = undefined
@@ -231,6 +240,7 @@ async function playOnDisplay(entry) {
         } else {
           showMessage(error.message)
         }
+        renderPlaylist()
       }
     }
   } finally {
@@ -331,7 +341,6 @@ function linkUploads() {
   sentBefore = uploads.filter((item) => !taken.has(item.id))
     .map((item) => sentBefore.find((entry) => entry.uploadId === item.id)
       ?? { id: `upload/${item.id}`, uploadId: item.id, type: item.type, label: item.label, url: item.url })
-  renderSelect()
   renderPlaylist()
 }
 
@@ -344,23 +353,35 @@ function yourFiles() {
   return [...kept, ...files.filter((entry) => !listed.has(entry.uploadId))]
 }
 
-// Only the files the display computer has can change place.
-function keptFiles() {
-  const listed = new Set(uploads.map((item) => item.id))
-  return yourFiles().filter((entry) => listed.has(entry.uploadId))
+// The whole list, in your order: your files and those of the project. Until you move
+// something, yours come first. New files of yours go after the last of yours.
+const keyOf = (entry) => entry.uploadId ?? entry.id
+function listedFiles() {
+  const yours = yourFiles()
+  const shared = library.filter((entry) => !myList.isHidden(entry.id))
+  const places = new Map(myList.order.map((key, index) => [key, index]))
+  const placed = (entry) => places.has(keyOf(entry))
+  const list = [...yours, ...shared].filter(placed).sort((a, b) => places.get(keyOf(a)) - places.get(keyOf(b)))
+  const last = list.findLastIndex((entry) => yours.includes(entry))
+  list.splice(last + 1, 0, ...yours.filter((entry) => !placed(entry)))
+  return [...list, ...shared.filter((entry) => !placed(entry))]
 }
 
-// Your files in a new order: shown at once, then saved on the display computer.
+// Only the files the display computer has can change place.
+function keptFiles() {
+  const kept = new Set([...uploads, ...library].map((item) => item.id))
+  return listedFiles().filter((entry) => kept.has(keyOf(entry)))
+}
+
+// The list in a new order: shown at once, then saved. The display computer keeps the
+// order of the files you sent, to play the next one.
 function reorder(entries) {
-  const before = uploads
-  const ids = entries.map((entry) => entry.uploadId)
+  myList.setOrder(entries.map(keyOf))
+  const ids = entries.map((entry) => entry.uploadId).filter(Boolean)
+  const moved = ids.some((id, index) => uploads[index]?.id !== id)
   uploads = ids.map((id) => uploads.find((item) => item.id === id)).filter(Boolean)
   linkUploads()
-  void api('/api/uploads/order', { body: { ids } }).catch((error) => {
-    showMessage(error.message)
-    uploads = before
-    linkUploads()
-  })
+  if (moved) void api('/api/uploads/order', { body: { ids } }).catch((error) => showMessage(error.message))
 }
 
 function moveEntry(entry, delta) {
@@ -382,30 +403,37 @@ function placeEntry(entry, target, after) {
   reorder(list)
 }
 
-// Removes one of your files, here and on the display computer. When it plays on the
-// display, the display computer plays your next one instead.
+// Removes a file from your list: yours from the display computer too, those of the
+// project only from your list. When it plays on the display and you have control, the
+// next one of the list plays instead.
 async function removeEntry(entry) {
-  const list = yourFiles()
+  const list = listedFiles()
   const others = list.filter((item) => item !== entry)
   const next = others.length ? others[Math.max(0, list.indexOf(entry)) % others.length] : undefined
-  if (entry.uploadId) {
-    try {
-      await api('/api/uploads/remove', { body: { id: entry.uploadId } })
-    } catch (error) {
-      // Already gone there: remove it here too.
-      if (error.status !== 404) {
-        showMessage(error.message)
-        return
-      }
+  const shared = library.includes(entry)
+  try {
+    if (controlling && displayedEntry() === entry) {
+      const body = next?.uploadId ? { uploadId: next.uploadId } : next && !next.file ? { libraryId: next.id } : undefined
+      if (body) await api('/api/play', { body }).catch(() => {})
+      // Nothing else to play: back to the idle sketch, unless it is what plays.
+      else if (shared && !state.now.idle) await api('/api/stop', { body: {} })
+    }
+    if (entry.uploadId) await api('/api/uploads/remove', { body: { id: entry.uploadId } })
+  } catch (error) {
+    // Already gone there: remove it here too.
+    if (error.status !== 404) {
+      showMessage(error.message)
+      return
     }
   }
+  if (shared) myList.hide(entry.id)
   forgetEntry(entry, next)
   uploads = uploads.filter((item) => item.id !== entry.uploadId)
   linkUploads()
   showMessage(`${entry.label} removed`)
 }
 
-// A file of this page that you removed (here or in another tab): stop sending it, and
+// A file that you removed (here or in another tab): stop sending it, and
 // if it plays on your screen, play `next` instead (or show the display again).
 function forgetEntry(entry, next) {
   if (selected === entry) selected = controlling ? undefined : next
@@ -416,9 +444,10 @@ function forgetEntry(entry, next) {
       local.queue.then(showLive)
     }
   }
-  entry.removed = true
+  if (entry.file) entry.removed = true
   entry.cancel?.abort()
   if (wanted === entry) wanted = undefined
+  if (pending === entry) pending = undefined
   const queued = uploadQueue.indexOf(entry)
   if (queued >= 0) uploadQueue.splice(queued, 1)
   const index = files.indexOf(entry)
@@ -427,12 +456,12 @@ function forgetEntry(entry, next) {
   if (entry.file) local.queue.then(() => URL.revokeObjectURL(entry.url))
 }
 
-// ◁ ▷: the file before or after the one chosen last in your files (after the last,
-// the first again). With control it plays on the display, otherwise here.
+// ◁ ▷: the file before or after the one chosen last in the list (after the last, the
+// first again). With control it plays on the display, otherwise here.
 function step(direction) {
-  const list = yourFiles()
+  const list = listedFiles()
   if (!list.length) return
-  const from = list.includes(selected) ? selected : list.find((entry) => entry.uploadId && entry.uploadId === state?.now?.uploadId)
+  const from = list.includes(selected) ? selected : playingEntry()
   const index = list.indexOf(from)
   choose(index < 0 ? list.at(direction > 0 ? 0 : -1) : list[(index + direction + list.length) % list.length])
 }
@@ -440,8 +469,6 @@ function step(direction) {
 // A file or a library item was chosen: play it on the display, or here.
 function choose(entry) {
   selected = entry
-  renderSelect()
-  renderPlaylist()
   void unlockSound()
   if (controlling) {
     closeLocal()
@@ -449,6 +476,7 @@ function choose(entry) {
   } else {
     openLocal(entry)
   }
+  renderPlaylist()
 }
 
 function addFiles(list) {
@@ -461,7 +489,7 @@ function addFiles(list) {
     const known = files.find((item) => item.file.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified)
     if (known) return known
     const entry = {
-      id: `file/${files.length + 1}`,
+      id: `file/${++lastFileId}`,
       type: /\.js$/i.test(file.name) ? 'sketch' : 'video',
       label: file.name,
       url: URL.createObjectURL(file),
@@ -479,29 +507,6 @@ function addFiles(list) {
 
 // --- Rendering -------------------------------------------------------------------------------
 
-function renderSelect() {
-  const select = $('library-select')
-  // Shown while nothing is chosen.
-  const placeholder = new Option('choose a file…', '')
-  placeholder.disabled = true
-  placeholder.hidden = true
-  select.replaceChildren(placeholder)
-  const groups = [
-    ['sketches', library.filter((item) => item.type === 'sketch')],
-    ['videos', library.filter((item) => item.type === 'video')],
-    ['your files', yourFiles()],
-  ]
-  for (const [label, items] of groups) {
-    if (!items.length) continue
-    const group = document.createElement('optgroup')
-    group.label = label
-    group.append(...items.map((item) => new Option(item.label, item.id)))
-    select.append(group)
-  }
-  select.append(new Option('upload a file…', CHOOSE_FILE))
-  select.value = selected && [...library, ...yourFiles()].includes(selected) ? selected.id : ''
-}
-
 const ICONS = {
   up: '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 8 L6 4.5 L9.5 8" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>',
   down: '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4 L6 7.5 L9.5 4" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>',
@@ -509,6 +514,7 @@ const ICONS = {
 }
 
 function fileStatus(entry) {
+  if (!entry.file) return ''
   if (entry.error) return 'not sent'
   if (entry.uploading) return `${Math.round((entry.progress ?? 0) * 100)}%`
   return entry.uploadId ? '' : 'waiting'
@@ -516,64 +522,91 @@ function fileStatus(entry) {
 
 // The progress of a file being sent, without drawing the whole list again.
 function renderFileStatus(entry) {
-  const row = [...$('playlist').children].find((item) => item.dataset.key === entry.id)
-  const status = row?.querySelector('.item-status')
+  const status = rows.get(entry.id)?.querySelector('.item-status')
   if (status) status.textContent = fileStatus(entry)
 }
 
-// Your files, under the list: play one, move it, remove it. The dot is black while
-// it is on the display; the file chosen last is underlined.
+// What plays: on the display when you have control or no file of yours plays here,
+// otherwise on your screen.
+function playingEntry() {
+  if (!controlling && local.requested && !local.mirror) return local.requested
+  if (controlling && pending) return pending
+  return displayedEntry()
+}
+
+function displayedEntry() {
+  const now = state?.now
+  if (now?.uploadId) return yourFiles().find((entry) => entry.uploadId === now.uploadId)
+  if (now?.libraryId) return library.find((entry) => entry.id === now.libraryId)
+}
+
+function makeIcon(action) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'icon'
+  button.dataset.action = action
+  button.innerHTML = ICONS[action]
+  return button
+}
+
+// A click on the dot or on the name plays the file.
+function makeRow(entry) {
+  const row = document.createElement('li')
+  row.dataset.key = entry.id
+  const label = document.createElement('label')
+  const dot = document.createElement('input')
+  dot.type = 'radio'
+  dot.name = 'playing'
+  const name = document.createElement('span')
+  name.className = 'item-name'
+  label.append(dot, name)
+  const status = document.createElement('span')
+  status.className = 'item-status'
+  row.append(label, status, makeIcon('up'), makeIcon('down'), makeIcon('remove'))
+  return row
+}
+
+// The files: play one, move it, remove it. The rows stay the same elements, so the
+// dots turn over when another file plays.
 let dragging
-let playlistKey
+let rows = new Map()
 function renderPlaylist() {
-  const list = yourFiles()
+  const list = listedFiles()
   const kept = keptFiles()
-  const onDisplay = state?.now?.uploadId
-  $('your-files').hidden = !list.length
+  $('files').hidden = !list.length
   $('previous').disabled = !list.length
   $('next').disabled = !list.length
-  // Not while a file is dragged, and only when something changed: a click is not lost.
-  const key = JSON.stringify([list.map((entry) => [entry.id, entry.uploadId, entry.error, entry.uploading]), kept.length, onDisplay, selected?.id])
-  if (dragging || key === playlistKey) return
-  playlistKey = key
-  $('playlist').replaceChildren(...list.map((entry) => {
-    const row = document.createElement('li')
-    row.dataset.key = entry.id
+  const playing = playingEntry()
+  const next = new Map()
+  for (const entry of list) {
+    const row = rows.get(entry.id) ?? makeRow(entry)
+    next.set(entry.id, row)
+    row.querySelector('input').checked = entry.id === playing?.id
+    const name = row.querySelector('.item-name')
+    if (name.textContent !== entry.label) name.textContent = name.title = entry.label
     const index = kept.indexOf(entry)
     row.draggable = index >= 0 && kept.length > 1
-    row.classList.toggle('on-display', Boolean(entry.uploadId) && entry.uploadId === onDisplay)
-    if (entry === selected) row.setAttribute('aria-current', 'true')
-    const dot = document.createElement('span')
-    dot.className = 'dot'
-    dot.setAttribute('aria-hidden', 'true')
-    const play = document.createElement('button')
-    play.type = 'button'
-    play.className = 'item-play'
-    play.textContent = entry.label
-    play.title = entry.label
-    const status = document.createElement('span')
-    status.className = 'item-status'
+    const status = row.querySelector('.item-status')
     status.textContent = fileStatus(entry)
-    if (entry.error) status.title = entry.error
-    const icon = (action, label, disabled = false) => {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'icon'
-      button.dataset.action = action
-      button.setAttribute('aria-label', `${label} ${entry.label}`)
-      button.title = label
+    status.title = entry.error ?? ''
+    const icon = (action, text, disabled = false) => {
+      const button = row.querySelector(`[data-action="${action}"]`)
+      button.title = text
+      button.setAttribute('aria-label', `${text} ${entry.label}`)
       button.disabled = disabled
-      button.innerHTML = ICONS[action]
-      return button
     }
-    row.append(
-      dot, play, status,
-      icon('up', 'Move up', index <= 0),
-      icon('down', 'Move down', index < 0 || index === kept.length - 1),
-      icon('remove', 'Remove'),
-    )
-    return row
-  }))
+    icon('up', 'Move up', index <= 0)
+    icon('down', 'Move down', index < 0 || index === kept.length - 1)
+    icon('remove', 'Remove')
+  }
+  rows = next
+  // Not while a file is dragged, and only when the list changed: moving an element
+  // would stop its dot from turning.
+  const items = [...next.values()]
+  const shown = $('playlist').children
+  if (!dragging && (items.length !== shown.length || items.some((row, index) => row !== shown[index]))) {
+    $('playlist').replaceChildren(...items)
+  }
 }
 
 // Online: the flip-dot itself is plugged into the display computer (at least one of
@@ -769,6 +802,7 @@ function onControl({ yours, by }) {
     closeLocal()
   } else if (!controlling && had) {
     wanted = undefined
+    pending = undefined
     // Keep the display's options as yours, so nothing jumps.
     if (state?.options) {
       const { flipH, flipV, invert, threshold } = state.options
@@ -784,6 +818,7 @@ function onControl({ yours, by }) {
   local.queue.then(showLive)
   renderOptions()
   renderPlayPause()
+  renderPlaylist()
 }
 
 link = createServerLink({
@@ -808,6 +843,7 @@ link = createServerLink({
     }
     const before = state?.now?.uploadId
     state = next
+    if (pending && pending.id === displayedEntry()?.id) pending = undefined
     // Another of your files went on the display (your next one after a removal, or
     // from another tab): it is the one chosen, unless you wait for one being sent.
     const now = state.now?.uploadId
@@ -815,7 +851,6 @@ link = createServerLink({
       const entry = yourFiles().find((item) => item.uploadId === now)
       if (entry && entry !== selected) {
         selected = entry
-        renderSelect()
       }
     }
     applyGrid()
@@ -848,7 +883,7 @@ link = createServerLink({
   onLibrary({ items, changed }) {
     library = items
     if (selected && !selected.file && !selected.uploadId) selected = library.find((item) => item.id === selected.id)
-    renderSelect()
+    renderPlaylist()
     // The library file playing here was edited: load it again.
     if (local.entry && !local.mirror && !local.entry.file && !local.entry.uploadId && (!changed || changed === local.entry.id) && selected) openLocal(selected)
     syncMirror()
@@ -862,16 +897,7 @@ installDrop({
   onFiles: addFiles,
 })
 
-on('library-select', 'change', () => {
-  const value = $('library-select').value
-  if (value === CHOOSE_FILE) {
-    renderSelect()
-    $('file-input').click()
-    return
-  }
-  const entry = [...library, ...files, ...sentBefore].find((item) => item.id === value)
-  if (entry) choose(entry)
-})
+on('upload', 'click', () => $('file-input').click())
 on('file-input', 'change', () => {
   if ($('file-input').files.length) addFiles($('file-input').files)
   $('file-input').value = ''
@@ -882,20 +908,23 @@ on('format-select', 'change', () => chooseFormat(Number($('format-select').value
 on('previous', 'click', () => step(-1))
 on('next', 'click', () => step(1))
 
-const entryFor = (row) => row && yourFiles().find((entry) => entry.id === row.dataset.key)
+const entryFor = (row) => row && listedFiles().find((entry) => entry.id === row.dataset.key)
+on('playlist', 'change', (event) => {
+  const entry = entryFor(event.target.closest('li'))
+  if (entry) choose(entry)
+})
 on('playlist', 'click', (event) => {
   const button = event.target.closest('button')
   const entry = entryFor(button?.closest('li'))
   if (!entry) return
   const action = button.dataset.action
-  if (!action) choose(entry)
-  else if (action === 'remove') void removeEntry(entry)
+  if (action === 'remove') void removeEntry(entry)
   else moveEntry(entry, action === 'up' ? -1 : 1)
   // From the keyboard: stay on the same button of the file that moved.
   if (event.detail === 0 && (action === 'up' || action === 'down')) {
-    const row = [...$('playlist').children].find((item) => item.dataset.key === entry.id)
+    const row = rows.get(entry.id)
     const again = row?.querySelector(`[data-action="${action}"]`)
-    ;(again && !again.disabled ? again : row?.querySelector('.item-play'))?.focus()
+    ;(again && !again.disabled ? again : row?.querySelector('input'))?.focus()
   }
 })
 
@@ -906,7 +935,6 @@ function dropMark() {
 function endDrag() {
   dropMark()?.classList.remove('drop-before', 'drop-after')
   dragging = undefined
-  playlistKey = undefined
   renderPlaylist()
 }
 on('playlist', 'dragstart', (event) => {
@@ -1006,7 +1034,7 @@ const heldKeys = new Map()
 function sendKey(kind, event) {
   link.send({ type: 'key', kind, key: event.key, code: event.code, keyCode: event.keyCode || event.which || 0 })
 }
-const TYPING = 'select, textarea, input[type="text"], input[type="range"], input:not([type])'
+const TYPING = 'select, textarea, input[type="text"], input[type="range"], input[type="radio"], input:not([type])'
 on(window, 'keydown', (event) => {
   if (!controlling || event.metaKey || event.ctrlKey || event.target.closest?.(TYPING)) return
   // Keep the page from scrolling when the sketch uses the arrows or the space bar.
@@ -1023,7 +1051,7 @@ on(window, 'keyup', (event) => {
 on(document, 'click', (event) => {
   if (event.detail === 0) return
   setTimeout(() => {
-    if (document.activeElement?.matches?.('button, input[type="checkbox"]')) document.activeElement.blur()
+    if (document.activeElement?.matches?.('button, input[type="checkbox"], input[type="radio"]')) document.activeElement.blur()
   })
 })
 on(document, 'change', (event) => {
@@ -1039,7 +1067,6 @@ on(document, 'pointerdown', () => { void unlockSound() })
 on(document, 'visibilitychange', updateSound)
 
 sizeScreen()
-renderSelect()
 renderPlaylist()
 renderStatus(false)
 renderOptions()

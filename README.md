@@ -28,8 +28,8 @@ page, or choose one in the list on the right.
 | ------------------- | ----------------------------------------------------------------------------- |
 | **take control of display** | One page at a time. Not ticked: nothing you do changes the display; your file and the options below play on your screen only. Ticked: your file and your options are sent to the display, and what you drop or choose next replaces what plays. If somebody else ticks it, you lose control. |
 | **▷II**             | Pauses your screen; with control, pauses the display itself.                  |
-| **◁ ▷**             | The file before or after in **your files** (after the last, the first again). With control it plays on the display, otherwise on your screen. |
-| **your files**      | The videos and sketches you sent, in your order. Click one to play it; **↑ ↓** (or drag it) to change the order; **×** to remove it. The black dot shows the one on the display. |
+| **◁ ▷**             | The one before or after in the list (after the last, the first again). With control it plays on the display, otherwise on your screen. |
+| **files on the display** | The videos and sketches you sent and those of the project. Click a dot or a name to play it; the black dot shows the one that plays. **↑ ↓** (or drag it) changes the order and **×** removes it. For the files of the project, only your own list changes. |
 | **invert**, **vertical flip**, **horizontal flip**, **threshold** | On at first; click to turn one off. With control they change the display. The flips only turn the panels (they hang upside down): the screen on the page stays the right way up. |
 | **format**          | The display's format (`layouts` in [display.config.js](display.config.js): 3 × 3 is 84 × 42 dots, 4 × 4 is 112 × 42). Without control it changes your screen only, to try your file; with control it switches the display, and every page follows. |
 | **flipdot effect**  | On: your screen shows the dots. Off: it shows the original picture of the file (yours, a library file, or one you sent; a file somebody else sent shows as flat dots, since it stays on the display computer). |
@@ -45,9 +45,8 @@ not passed on to the display.
 
 ## Make your own sketch
 
-All sketches are in [src/skect/](src/skect/). Start by editing
-[hello.js](src/skect/hello.js), or create a new file there called `my-sketch.js`.
-Paste this example into your new file:
+All sketches are in [src/skect/](src/skect/). Create a new file there called
+`my-sketch.js` and paste this example into it:
 
 ```js
 function setup() {
@@ -89,7 +88,7 @@ text("HELLO", width / 2, height / 2);
 
 ## Play a video
 
-Drop a video file on the page, or choose **upload a file…** in the list. To keep a
+Drop a video file on the page, or click **upload them**. To keep a
 video in the template, copy it into [video/](video/) on the display computer; it
 appears in the list of every page.
 
@@ -150,8 +149,8 @@ Tests of the playback rules and the USB link: `npm test`.
 
 Everything you drop or upload, videos and p5 sketches alike, is sent to the display
 computer, even without **take control of display** (sending does not change what the
-display shows). It keeps your files for you and lists them under **your files**, on
-your page only:
+display shows). It keeps your files for you and lists them under **files on
+the display**, on your page only:
 
 - **Only you** see and play them. You are recognised by your browser (a random key it
   keeps), not by your IP address, so you find your files again each time you open the

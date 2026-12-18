@@ -14,7 +14,7 @@
             <div id="drop-overlay" hidden>drop to play</div>
           </div>
           <div id="transport">
-            <button id="previous" class="transport" type="button" aria-label="Previous of your files" disabled>
+            <button id="previous" class="transport" type="button" aria-label="Previous file" disabled>
               <svg viewBox="0 0 24 16" width="24" height="16" aria-hidden="true">
                 <line x1="4.5" y1="2" x2="4.5" y2="14" stroke="currentColor" stroke-width="1.4" />
                 <path d="M19 2 L8 8 L19 14 Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
@@ -27,7 +27,7 @@
                 <line x1="20.5" y1="2" x2="20.5" y2="14" stroke="currentColor" stroke-width="1.4" />
               </svg>
             </button>
-            <button id="next" class="transport" type="button" aria-label="Next of your files" disabled>
+            <button id="next" class="transport" type="button" aria-label="Next file" disabled>
               <svg viewBox="0 0 24 16" width="24" height="16" aria-hidden="true">
                 <path d="M5 2 L16 8 L5 14 Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
                 <line x1="19.5" y1="2" x2="19.5" y2="14" stroke="currentColor" stroke-width="1.4" />
@@ -41,12 +41,12 @@
         <div id="info">
           <p id="status"><span id="status-dot" aria-hidden="true"></span><span id="status-text">offline</span></p>
           <p>connected to :<span id="server-address"></span></p>
-          <p>drag and drop your files or choose from the list below</p>
-          <select id="library-select" aria-label="Choose a sketch or a video"></select>
+          <p>drag and drop your files or <button id="upload" type="button">upload them</button></p>
           <input id="file-input" type="file" multiple accept="video/*,.mp4,.webm,.ogv,.m4v,.mov,.js,text/javascript" hidden />
-          <!-- The files you sent, kept for you on the display computer, in your order. -->
-          <section id="your-files" aria-labelledby="your-files-title" hidden>
-            <p id="your-files-title">your files</p>
+          <!-- What the display computer has: the files you sent and the sketches and videos
+               of the project, in your order. The dot shows the one that plays. -->
+          <section id="files" aria-labelledby="files-title" hidden>
+            <p id="files-title">files on the display</p>
             <ol id="playlist"></ol>
           </section>
           <p id="message" role="status"></p>
